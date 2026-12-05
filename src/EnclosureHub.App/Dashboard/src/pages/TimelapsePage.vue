@@ -19,6 +19,7 @@ const recordingText = computed(() => {
   const trigger =
     s.trigger === 'layers' ? 'Frames follow the printer layers'
       : s.trigger === 'layersAndInterval' ? `Frames follow the printer layers, and every ${s.intervalSeconds} s during long layers`
+      : s.trigger === 'layersFallback' ? `No layer change for a while: a frame every ${s.intervalSeconds} s until the next layer`
       : null;
   if (trigger) text += ` · ${trigger}` + (s.lastLayer != null ? ` (last: layer ${s.lastLayer})` : '');
   return text;

@@ -65,6 +65,9 @@ public enum TimelapseTrigger
 
     /// <summary>On new layers, plus by the timer when a layer takes longer than the interval.</summary>
     LayersAndInterval,
+
+    /// <summary>Layer mode, but no layer change came for a while: by the timer until the next layer change.</summary>
+    LayersFallback,
 }
 
 public enum FfmpegInstallState

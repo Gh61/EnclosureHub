@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { post, type PrinterInfo, type PrinterLogDirection } from '../api';
-import { formatDateTime, formatDuration, formatTemp, formatTime, secondsSince } from '../format';
-import { fetchPrinter, isRoutineLine, loadPrinterLog, printer } from '../stores/printer';
+import { enc, post, type PrintLogInfo, type PrinterInfo, type PrinterLogDirection } from '../api';
+import { formatDateTime, formatDuration, formatSize, formatTemp, formatTime, secondsSince } from '../format';
+import { fetchPrinter, isRoutineLine, loadPrinterLog, loadPrintLogs, printer } from '../stores/printer';
 
 const status = computed(() => printer.status);
 const showRoutine = ref(false);
@@ -51,12 +51,21 @@ async function readInfo() {
   }
 }
 
+const printLogSub = (log: PrintLogInfo) =>
+  [log.startedUtc ? formatDateTime(log.startedUtc) : null, formatSize(log.bytes), log.active ? 'printing' : null].filter(Boolean).join(' · ');
+
 let timer: ReturnType<typeof setInterval> | undefined;
+let printLogTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(async () => {
   await refresh();
   timer = setInterval(refresh, 2000);
+  void loadPrintLogs();
+  printLogTimer = setInterval(loadPrintLogs, 30000);
 });
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => {
+  clearInterval(timer);
+  clearInterval(printLogTimer);
+});
 </script>
 
 <template>
@@ -147,6 +156,26 @@ onBeforeUnmount(() => clearInterval(timer));
             <span class="log-time">{{ formatTime(e.utc) }}</span>
             <span class="log-dir">{{ marks[e.direction] }}</span>
             <span>{{ e.text }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>Print logs</h2>
+        <p class="section-desc">
+          The whole communication of each of the last prints, saved on the hub as a text file – to check afterwards what the printer
+          reported (e.g. whether it sent its Z height for the layer frames).
+        </p>
+        <div v-if="printer.printLogs.length === 0" class="empty">No print logged yet.</div>
+        <div v-else class="rows">
+          <div v-for="log in printer.printLogs" :key="log.name" class="row">
+            <div>
+              <div class="label">{{ log.file || log.name }}</div>
+              <div class="sub">{{ printLogSub(log) }}</div>
+            </div>
+            <div class="control">
+              <a class="btn" :href="'/api/printer/prints/' + enc(log.name)" target="_blank" rel="noopener">Open</a>
+            </div>
           </div>
         </div>
       </div>

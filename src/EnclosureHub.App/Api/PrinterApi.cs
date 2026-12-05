@@ -6,6 +6,8 @@ namespace EnclosureHub.App.Api;
 /// Printer connection (only mapped when the printer module is present):
 ///   GET  /api/printer               – link, connection, print state, temperatures, stored printer information
 ///   GET  /api/printer/log?after=N   – communication log entries with a sequence number greater than N (last 500 kept)
+///   GET  /api/printer/prints        – communication logs of the last prints on disk, newest first
+///   GET  /api/printer/prints/{name} – one print log as plain text
 ///   POST /api/printer/info          – ask the printer who it is (M115) now; also refreshes temperatures and print state
 /// </summary>
 internal static class PrinterApi
@@ -21,6 +23,13 @@ internal static class PrinterApi
 
         group.MapGet("/log", (long? after, IPrinterConnection printer) =>
             Results.Json(printer.GetLog(after ?? 0), ApiJson.Options));
+
+        group.MapGet("/prints", (IPrinterConnection printer) => Results.Json(printer.GetPrintLogs(), ApiJson.Options));
+
+        group.MapGet("/prints/{name}", (string name, IPrinterConnection printer) =>
+            printer.OpenPrintLog(name) is { } stream
+                ? Results.Stream(stream, "text/plain; charset=utf-8")
+                : Results.NotFound());
 
         group.MapPost("/info", async (IPrinterConnection printer, CancellationToken cancellationToken) =>
         {

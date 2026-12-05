@@ -40,6 +40,15 @@ public sealed class TimelapseOptions
     /// <summary>In layer mode, also save a frame by the timer when a layer takes longer than the interval.</summary>
     public bool TimerFramesBetweenLayers { get; set; }
 
+    /// <summary>
+    /// In layer mode, fall back to the timer when no layer change came for <see cref="LayerFallbackMinutes"/> (the printer
+    /// does not report its Z height, so layers cannot be detected); the next layer change switches back to layer frames.
+    /// </summary>
+    public bool LayerFallback { get; set; } = true;
+
+    /// <summary>Minutes without a layer change (since the last one, or since layer mode began) before <see cref="LayerFallback"/> applies.</summary>
+    public double LayerFallbackMinutes { get; set; } = 10;
+
     /// <summary>In layer mode, skip layer changes that come sooner than the interval after the previous frame.</summary>
     public bool LayerMinInterval { get; set; } = true;
 

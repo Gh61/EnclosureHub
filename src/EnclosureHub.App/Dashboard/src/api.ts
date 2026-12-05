@@ -86,7 +86,7 @@ export type SensorEntity = Extract<Entity, { kind: 'sensor' }>;
 
 // ---------------------------------------------------------------- timelapse
 
-export type TimelapseTrigger = 'interval' | 'layers' | 'layersAndInterval';
+export type TimelapseTrigger = 'interval' | 'layers' | 'layersAndInterval' | 'layersFallback';
 export type FfmpegInstallState = 'idle' | 'running' | 'succeeded' | 'failed';
 
 export interface FfmpegStatus {
@@ -181,6 +181,15 @@ export interface PrinterLogEntry {
   utc: string;
   direction: PrinterLogDirection;
   text: string;
+}
+
+export interface PrintLogInfo {
+  name: string;
+  file: string | null;
+  startedUtc: string | null;
+  lastWriteUtc: string;
+  bytes: number;
+  active: boolean;
 }
 
 // ---------------------------------------------------------------- settings

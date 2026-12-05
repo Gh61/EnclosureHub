@@ -3,6 +3,7 @@ using EnclosureHub.Core.Printer;
 using EnclosureHub.Core.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -29,7 +30,11 @@ public static class PrinterServiceCollectionExtensions
         foreach (var entity in printerEntities.All)
             services.AddSingleton<Entity>(entity);
 
-        services.AddSingleton<PrusaUsbPrinter>();
+        services.AddSingleton(sp => new PrusaUsbPrinter(
+            sp.GetRequiredService<IOptionsMonitor<PrinterOptions>>(),
+            printerEntities,
+            sp.GetRequiredService<ILogger<PrusaUsbPrinter>>(),
+            Path.Combine(sp.GetRequiredService<IHostEnvironment>().ContentRootPath, section.GetValue("PrintLogDirectory", "printer-logs")!)));
         services.AddHostedService(sp => sp.GetRequiredService<PrusaUsbPrinter>());
         services.AddSingleton<IPrinterConnection>(sp => sp.GetRequiredService<PrusaUsbPrinter>());
 

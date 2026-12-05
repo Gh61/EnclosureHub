@@ -201,5 +201,5 @@ To remove the service: `sudo /opt/enclosurehub/enclosurehub --uninstall` (keeps 
 | ffmpeg *Install* fails with "password" | The service user needs passwordless sudo; run `sudo apt install ffmpeg` on the Pi instead |
 | Printer: *Printer not found* | Printer switched off, or the cable is in the wrong port; `ls /dev/serial/by-id/` must list a Prusa entry |
 | Printer: *Permission denied* on `/dev/ttyACM0` | The service user is not in `dialout`: `sudo usermod -aG dialout <user>` or re-run `--install`, then restart |
-| Timelapse ignores layers | The printer must be linked, connected and printing, and *Frame on every new layer* on; the Printer page shows the `X:… Z:…` line per layer |
+| Timelapse ignores layers | The printer must be linked, connected and printing, and *Frame on every new layer* on; the Printer page shows the `X:… Z:…` line per layer. After a print, its print log (*Printer → Print logs*) and the journal summary (`… layers detected from … position reports`) show whether the printer reported its Z height |
 | Service won't start | `systemctl status enclosurehub`; re-run `sudo /opt/enclosurehub/enclosurehub --install` after changing users |

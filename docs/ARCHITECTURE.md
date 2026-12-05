@@ -109,6 +109,10 @@ change (MQTT, `Web:Auth`) are deliberately file-only.
   came within 5 s – during blocking commands the firmware does not read its input, and piled-up queries made the
   2 s write timeout fire (which once dropped the connection and, with it, the timelapse). A write timeout is now
   just logged. A ring buffer keeps the last 500 lines for the Printer page.
+- `PrintLogFiles` writes every line of a print (plus the 30 lines before its start) to
+  `{PrintLogDirectory}/print_{local start}.log` and keeps the last `PrintLogs` files; buffered, flushed on every
+  status tick (10 s), written under the ring buffer's lock. The tracker counts position reports per print: the
+  journal gets a summary at the end (layers / position reports) and a warning after 15 min without a report.
 - Lines are assembled from raw bytes (`SerialPort.Read`), not `ReadLine`, so a read timeout never cuts a line.
 - A lost port during a print starts a 60 s grace period; after a reconnect the first `M27` answer decides
   (`SD printing` = continue, `Not SD printing` = finished). Unlinking ends it immediately.
@@ -135,7 +139,9 @@ It never talks to rpicam itself, so the camera runs unchanged.
   `sudo -n apt-get install ffmpeg` on request, then re-queues failed renders.
 - With a linked printer (`IPrinterConnection`, optional): the trigger is `Layers` while it is connected and printing
   and `LayerFrames` is on (timer frames only with `TimerFramesBetweenLayers`; `LayerMinInterval` skips layers sooner
-  than the interval), `Interval` otherwise. Layer events are queued and handled one at a time; a frame is saved only
+  than the interval), `Interval` otherwise. `LayerFallback`: in `Layers` mode without a layer change for
+  `LayerFallbackMinutes` (since the last one, or since layer mode began) the trigger becomes `LayersFallback` –
+  timer frames and no capture-rate hold – until the next layer change. Layer events are queued and handled one at a time; a frame is saved only
   if newer than the last saved one (timer and layer can race). `FollowPrinter` starts/stops the recording.
   If the camera reports `CapturesOnPrinterLayer`, the timelapse waits (≤ 5 s) for the first frame after the layer
   change (`WaitForFrameAfterAsync`) instead of taking `LatestFrame`.

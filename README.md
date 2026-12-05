@@ -185,8 +185,8 @@ it as a lock against accidental changes rather than strong security.
 | `Device` | Id, name, manufacturer, model shown in Home Assistant |
 | `Web` | `Dashboard:Enabled`; `Auth:Username`/`Auth:Password` (Basic auth for all endpoints except `/health`) |
 | `Modules:Camera` | `Enabled` (module present), `Active` (camera on/off – the switch), `Width`/`Height`, `Framerate` (presets 0.2–90, dashboard offers 1–10 fps individually), `Quality`, `Rotation` (0/180), `ExtraArgs` (e.g. `--hflip --vflip`), `CaptureOnLayerChange` (fresh frame per layer, off) |
-| `Modules:Printer` | `Enabled`, `Linked` (set from the dashboard after the printer answered), `Port` (empty = auto-detect `/dev/serial/by-id/*Prusa*`), `Query` (M27/M155, on), `StatusIntervalSeconds` (10), `TemperatureIntervalSeconds` (5), `LayerDetection` (`ZChange`), `Entities` (on; read at startup), stored `MachineType`/`Firmware`/`Uuid` |
-| `Modules:Timelapse` | `Enabled`, `IntervalSeconds` (30), `MaxDurationHours` (48), `VideoFps` (30), `Encoder` (`h264_v4l2m2m` hardware, default / `libx264`), `Crf`, `TurnCameraOn`, `Directory` (`timelapse` next to the executable), `MinFreeMegabytes` (stop when the disk gets this full), `CameraId`; with a printer: `LayerFrames` (on), `CaptureFps` (0 = camera's rate), `TimerFramesBetweenLayers` (off), `LayerMinInterval` (on), `FollowPrinter` (off) |
+| `Modules:Printer` | `Enabled`, `Linked` (set from the dashboard after the printer answered), `Port` (empty = auto-detect `/dev/serial/by-id/*Prusa*`), `Query` (M27/M155, on), `StatusIntervalSeconds` (10), `TemperatureIntervalSeconds` (5), `LayerDetection` (`ZChange`), `Entities` (on; read at startup), `PrintLogs` (10 last prints kept on disk, 0 = off), `PrintLogDirectory` (`printer-logs` next to the executable; read at startup), stored `MachineType`/`Firmware`/`Uuid` |
+| `Modules:Timelapse` | `Enabled`, `IntervalSeconds` (30), `MaxDurationHours` (48), `VideoFps` (30), `Encoder` (`h264_v4l2m2m` hardware, default / `libx264`), `Crf`, `TurnCameraOn`, `Directory` (`timelapse` next to the executable), `MinFreeMegabytes` (stop when the disk gets this full), `CameraId`; with a printer: `LayerFrames` (on), `CaptureFps` (0 = camera's rate), `TimerFramesBetweenLayers` (off), `LayerMinInterval` (on), `LayerFallback` (on), `LayerFallbackMinutes` (10), `FollowPrinter` (off) |
 | `Modules:SystemSensors` | `Enabled`, `IntervalSeconds` (30; CPU load is sampled every second and averaged over it) |
 | `Mqtt` | `Enabled`, broker `Host`/`Port`/`Username`/`Password`; `CameraMode` (`Image`/`Link`), `CameraImageIntervalSeconds`, `PublicUrl` |
 
@@ -225,7 +225,10 @@ What uses the link (all only while the printer is linked; the values are kept wh
   the layers instead of the snapshot interval; otherwise the interval applies, so nothing has to be switched
   back when the printer is off. *At least the interval between frames* (on): a layer change only saves a frame
   once the interval has passed since the previous one (thin layers do not make the video longer); off = every
-  layer. *Also by the interval between layers* (off): long layers get timer frames too. *Start and stop with
+  layer. *Also by the interval between layers* (off): long layers get timer frames too. *Interval when no layers
+  come* (on) with *Wait for a layer change* (10 min): when no layer change comes for that long (the printer does
+  not report its Z height for this print), frames are saved by the snapshot interval until the next layer change,
+  so the video is never empty; the timelapse page shows it, and the capture rate below is released meanwhile. *Start and stop with
   the print* (off – so it does not fight an existing Home Assistant automation).
 - **Camera** – *New frame on every layer change* (off): the first frame after a layer change becomes the layer
   frame, and the timelapse waits for exactly that picture instead of taking the one in memory. It is the next
@@ -241,7 +244,12 @@ What uses the link (all only while the printer is linked; the values are kept wh
   temperature*, *Bed temperature* (whole degrees), *Printer Z height*, *Printer layer* – for Home Assistant and
   displays, and later for light/fan rules. Turn them off if Home Assistant already gets the printer via PrusaLink.
 
-The *Printer* page shows the live communication. Layer detection is a choice with one option for now
+The *Printer* page shows the live communication (last 500 lines, in memory) and the **print logs**: the whole
+communication of each of the last 10 prints (`PrintLogs`), one text file per print in `printer-logs/`
+(`print_{start}.log`, local time, plus the 30 lines before the start), roughly 100–200 kB per hour of printing,
+written with a buffer and flushed every 10 s. The journal gets one summary line per print – `Print finished (…)
+after 1 h 9 min: 312 layers detected from 315 position reports` – and a warning when the printer sends no position
+report for 15 min while printing (no layer changes can be detected then). Layer detection is a choice with one option for now
 (*Z height change*); a custom G-code marker from the slicer can be added later. Tested with firmware 6.5.7 and
 8.0.2 on an MK4S printing from the USB drive; other Buddy printers (MK4, MK3.9/3.5, MINI, XL, CORE One) speak
 the same protocol but are untested.
@@ -321,6 +329,8 @@ In both modes the entity carries the attributes `stream_url`, `snapshot_url` and
 | `POST /api/timelapse/ffmpeg/install` | Install ffmpeg with `apt-get` in the background (needs passwordless sudo for the service user) |
 | `GET /api/printer` | Printer link and connection, print state (file, progress, layer, Z), temperatures, stored model/firmware |
 | `GET /api/printer/log?after={seq}` | Communication log entries newer than `seq` (last 500 kept: `in`, `out`, `info`) |
+| `GET /api/printer/prints` | Print logs on disk, newest first (`name`, `file`, `startedUtc`, `lastWriteUtc`, `bytes`, `active`) |
+| `GET /api/printer/prints/{name}` | One print log as plain text |
 | `POST /api/printer/info` | Ask the printer who it is now (`M115`); 503 when it does not answer |
 | `GET /api/settings` | Settings sections (fields + current values) exposed by the modules |
 | `PUT /api/settings/{section}` | Apply settings, e.g. `{"enabled":false}` or `{"preset":"720p60"}` |

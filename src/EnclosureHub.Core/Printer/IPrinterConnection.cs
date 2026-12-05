@@ -18,6 +18,12 @@ public interface IPrinterConnection
     /// <summary>Recent communication (sent and received lines), oldest first, with a sequence number greater than <paramref name="afterSequence"/>.</summary>
     IReadOnlyList<PrinterLogEntry> GetLog(long afterSequence);
 
+    /// <summary>Communication logs of the last prints on disk (one text file per print), newest first.</summary>
+    IReadOnlyList<PrintLogInfo> GetPrintLogs();
+
+    /// <summary>Opens a print log for reading (see <see cref="GetPrintLogs"/>); null when there is no such log.</summary>
+    Stream? OpenPrintLog(string name);
+
     /// <summary>Asks the printer who it is (M115). Works without a link too (opens the port briefly). Throws when it does not answer.</summary>
     Task<PrinterInfo> ReadInfoAsync(CancellationToken cancellationToken);
 }
@@ -69,3 +75,8 @@ public enum PrinterLogDirection
 }
 
 public sealed record PrinterLogEntry(long Sequence, DateTime Utc, PrinterLogDirection Direction, string Text);
+
+/// <param name="Name">File name, e.g. "print_2026-12-05_18-21-57.log".</param>
+/// <param name="File">The printed file, when known.</param>
+/// <param name="Active">The print is still running (the log is still being written).</param>
+public sealed record PrintLogInfo(string Name, string? File, DateTime? StartedUtc, DateTime LastWriteUtc, long Bytes, bool Active);

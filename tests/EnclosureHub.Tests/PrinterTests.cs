@@ -72,6 +72,69 @@ public class PrinterTests
     }
 
     [Fact]
+    public void Missing_position_reports_are_counted_and_reported_once()
+    {
+        var tracker = new PrusaStateTracker();
+        var t = DateTime.UtcNow;
+        tracker.Consume("File opened: /usb/KNIGHT~1.BGC Size:1000", t);
+        var limit = TimeSpan.FromMinutes(15);
+
+        Assert.False(tracker.CheckPositionSilence(t.AddMinutes(10), limit));
+        Assert.True(tracker.CheckPositionSilence(t.AddMinutes(16), limit));
+        Assert.False(tracker.CheckPositionSilence(t.AddMinutes(17), limit)); // once per silence
+
+        tracker.Consume("X:1.00 Y:1.00 Z:0.20 E:0.00 Count X:0 Y:0 Z:0", t.AddMinutes(20)); // re-arms
+        Assert.Equal(1, tracker.PositionReports);
+        Assert.False(tracker.CheckPositionSilence(t.AddMinutes(30), limit));
+        Assert.True(tracker.CheckPositionSilence(t.AddMinutes(36), limit));
+
+        tracker.Consume("Done printing file", t.AddMinutes(40));
+        Assert.False(tracker.CheckPositionSilence(t.AddHours(2), limit)); // not printing
+        Assert.Equal(t, tracker.StartedUtc);
+    }
+
+    [Fact]
+    public void Print_logs_keep_the_last_prints_with_their_lines()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "enclosurehub-printlogs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var logs = new PrintLogFiles(dir, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+            var t = new DateTime(2026, 12, 5, 17, 0, 0, DateTimeKind.Utc);
+            for (int i = 0; i < 3; i++)
+            {
+                var start = t.AddMinutes(i);
+                var opened = new PrinterLogEntry(1, start, PrinterLogDirection.In, "File opened: /usb/P" + i + ".BGC Size:1");
+                logs.Start("/usb/P" + i + ".BGC", start, [opened], keep: 2);
+                logs.Write(new PrinterLogEntry(2, start, PrinterLogDirection.Out, "M27"));
+                if (i < 2)
+                    logs.Finish("Print finished");
+            }
+
+            var list = logs.List();
+            Assert.Equal(["/usb/P2.BGC", "/usb/P1.BGC"], list.Select(l => l.File)); // newest first, oldest dropped
+            Assert.True(list[0].Active);
+            Assert.False(list[1].Active);
+            Assert.Equal(t.AddMinutes(2), list[0].StartedUtc);
+
+            using (var reader = new StreamReader(logs.Open(list[0].Name)!))
+            {
+                string text = reader.ReadToEnd();
+                Assert.Contains("< File opened: /usb/P2.BGC", text);
+                Assert.Contains("> M27", text);
+            }
+
+            Assert.Null(logs.Open("../appsettings.Local.json"));
+            logs.Finish(null);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Status_answers_and_disconnect()
     {
         var tracker = new PrusaStateTracker();
@@ -240,6 +303,10 @@ public class PrinterTests
         public PrinterStatus GetStatus() => new(IsLinked, Connected, "/dev/ttyACM0", null, Info, Printing, null, null, null, null, null, null, null, null, null);
 
         public IReadOnlyList<PrinterLogEntry> GetLog(long afterSequence) => [];
+
+        public IReadOnlyList<PrintLogInfo> GetPrintLogs() => [];
+
+        public Stream? OpenPrintLog(string name) => null;
 
         public Task<PrinterInfo> ReadInfoAsync(CancellationToken cancellationToken)
             => Error != null ? Task.FromException<PrinterInfo>(Error) : Task.FromResult(Info!);

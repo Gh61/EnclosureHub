@@ -106,6 +106,14 @@ public sealed class TimelapseSettingsSection : ISettingsSection
                         "On: a layer change only saves a frame once the snapshot interval has passed since the previous frame (thin layers do not make "
                         + "the video longer). Off: every layer change saves a frame.",
                         Tag: SettingTags.Printer),
+                    new("layerFallback", "Interval when no layers come", SettingFieldType.Toggle,
+                        "When no layer change comes for the time below (the printer does not report its Z height for this print), frames are saved "
+                        + "by the snapshot interval until the next layer change, so the video is never empty.",
+                        Tag: SettingTags.Printer),
+                    new("layerFallbackMinutes", "Wait for a layer change", SettingFieldType.Number,
+                        "Minutes without a layer change before the snapshot interval takes over. Longer than your slowest layer "
+                        + "(including heating and probing at the start), or the interval also fills in long layers.",
+                        Min: 1, Max: 240, Step: 1, Tag: SettingTags.Printer),
                     new("followPrinter", "Start and stop with the print", SettingFieldType.Toggle,
                         "Starts a recording when a print starts and stops it (and renders the video) when the print ends or is cancelled. "
                         + "Leave it off if a Home Assistant automation already switches the timelapse.",
@@ -131,6 +139,8 @@ public sealed class TimelapseSettingsSection : ISettingsSection
             ["captureFps"] = Fmt((int)Math.Round(o.CaptureFps)),
             ["timerBetweenLayers"] = o.TimerFramesBetweenLayers,
             ["layerMinInterval"] = o.LayerMinInterval,
+            ["layerFallback"] = o.LayerFallback,
+            ["layerFallbackMinutes"] = o.LayerFallbackMinutes,
             ["followPrinter"] = o.FollowPrinter,
         };
     }
@@ -171,6 +181,12 @@ public sealed class TimelapseSettingsSection : ISettingsSection
 
         if (values.TryGetValue("layerMinInterval", out var minText))
             changes[Key("LayerMinInterval")] = ParseBool(minText, "At least the interval between frames");
+
+        if (values.TryGetValue("layerFallback", out var fallbackText))
+            changes[Key("LayerFallback")] = ParseBool(fallbackText, "Interval when no layers come");
+
+        if (values.TryGetValue("layerFallbackMinutes", out var fallbackMinutesText))
+            changes[Key("LayerFallbackMinutes")] = (int)Math.Round(ParseNumber(fallbackMinutesText, 1, 240, "Waiting for a layer change must be between 1 and 240 minutes."));
 
         if (values.TryGetValue("followPrinter", out var followText))
             changes[Key("FollowPrinter")] = ParseBool(followText, "Start and stop with the print");

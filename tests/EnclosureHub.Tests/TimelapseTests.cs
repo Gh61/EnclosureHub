@@ -433,7 +433,7 @@ public sealed class TimelapseTests : IDisposable
 
         printer.IsLinked = true;
         var keys = section.Fields.Where(f => f.Tag == SettingTags.Printer).Select(f => f.Key);
-        Assert.Equal(["layerFrames", "captureFps", "timerBetweenLayers", "layerMinInterval", "followPrinter"], keys);
+        Assert.Equal(["layerFrames", "captureFps", "timerBetweenLayers", "layerMinInterval", "layerFallback", "layerFallbackMinutes", "followPrinter"], keys);
         Assert.Contains(section.Fields, f => f.Type == SettingFieldType.Heading);
 
         var values = section.GetValues();
@@ -442,6 +442,58 @@ public sealed class TimelapseTests : IDisposable
         Assert.Equal(false, values["timerBetweenLayers"]);
         Assert.Equal(true, values["layerMinInterval"]);
         Assert.Equal(false, values["followPrinter"]);
+        Assert.Equal(true, values["layerFallback"]);
+        Assert.Equal(10.0, values["layerFallbackMinutes"]);
+    }
+
+    [Fact]
+    public async Task Timer_takes_over_when_no_layer_change_comes()
+    {
+        var service = CreateService(out _, new TimelapseOptions { CaptureFps = 5, LayerFallbackMinutes = 10 }, PrintingPrinter());
+        await service.StartRecordingAsync(CancellationToken.None);
+        var t0 = DateTime.UtcNow;
+        _frames.Next(t0);
+
+        await service.TickAsync(t0, CancellationToken.None); // layer mode begins
+        await service.TickAsync(t0.AddMinutes(9), CancellationToken.None);
+        Assert.Equal(0, service.GetStatus().Current!.Frames);
+        Assert.Equal(5, _frames.HeldRate);
+
+        // 10 min without a layer: frames by the interval, the capture rate is released
+        await service.TickAsync(t0.AddMinutes(10), CancellationToken.None);
+        Assert.Equal(1, service.GetStatus().Current!.Frames);
+        Assert.Equal(TimelapseTrigger.LayersFallback, service.GetStatus().Trigger);
+        Assert.Null(_frames.HeldRate);
+
+        _frames.Next(t0.AddMinutes(10).AddSeconds(10));
+        await service.TickAsync(t0.AddMinutes(10).AddSeconds(10), CancellationToken.None); // interval not reached
+        Assert.Equal(1, service.GetStatus().Current!.Frames);
+        await service.TickAsync(t0.AddMinutes(10).AddSeconds(31), CancellationToken.None);
+        Assert.Equal(2, service.GetStatus().Current!.Frames);
+
+        // A layer change: back to the layers
+        _frames.Next(t0.AddMinutes(11).AddSeconds(10));
+        await service.OnLayerAsync(Layer(t0.AddMinutes(11).AddSeconds(10), 2), CancellationToken.None);
+        Assert.Equal(3, service.GetStatus().Current!.Frames);
+        _frames.Next(t0.AddMinutes(12));
+        await service.TickAsync(t0.AddMinutes(12), CancellationToken.None);
+        Assert.Equal(3, service.GetStatus().Current!.Frames);
+        Assert.Equal(TimelapseTrigger.Layers, service.GetStatus().Trigger);
+        Assert.Equal(5, _frames.HeldRate);
+    }
+
+    [Fact]
+    public async Task No_fallback_when_switched_off()
+    {
+        var service = CreateService(out _, new TimelapseOptions { LayerFallback = false }, PrintingPrinter());
+        await service.StartRecordingAsync(CancellationToken.None);
+        var t0 = DateTime.UtcNow;
+        _frames.Next(t0);
+
+        await service.TickAsync(t0, CancellationToken.None);
+        await service.TickAsync(t0.AddHours(1), CancellationToken.None);
+        Assert.Equal(0, service.GetStatus().Current!.Frames);
+        Assert.Equal(TimelapseTrigger.Layers, service.GetStatus().Trigger);
     }
 
     private static string? ReadState(string sessionDir)

@@ -36,6 +36,12 @@ public sealed class PrinterOptions
     /// <summary>Expose printer entities (connected, printing, temperatures, Z, layer) to Home Assistant and displays. Read at startup.</summary>
     public bool Entities { get; set; } = true;
 
+    /// <summary>Communication logs of this many last prints are kept on disk (one text file per print). 0 = none.</summary>
+    public int PrintLogs { get; set; } = 10;
+
+    /// <summary>Directory of the print logs; relative paths are relative to the application directory. Read at startup.</summary>
+    public string PrintLogDirectory { get; set; } = "printer-logs";
+
     /// <summary>Seconds between reconnect attempts while the printer is off or unplugged.</summary>
     public int ReconnectSeconds { get; set; } = 5;
 

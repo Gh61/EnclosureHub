@@ -1,12 +1,22 @@
 import { reactive } from 'vue';
-import { api, type PrinterLogEntry, type PrinterStatus } from '../api';
+import { api, type PrintLogInfo, type PrinterLogEntry, type PrinterStatus } from '../api';
 
 export const printer = reactive({
   /** Null = module missing or not loaded yet. */
   status: null as PrinterStatus | null,
   log: [] as PrinterLogEntry[],
   logAfter: 0, // highest sequence received
+  printLogs: [] as PrintLogInfo[],
 });
+
+/** Communication logs of the last prints saved on the hub, newest first. */
+export async function loadPrintLogs() {
+  try {
+    printer.printLogs = await api<PrintLogInfo[]>('/api/printer/prints');
+  } catch {
+    printer.printLogs = [];
+  }
+}
 
 export async function fetchPrinter() {
   try {

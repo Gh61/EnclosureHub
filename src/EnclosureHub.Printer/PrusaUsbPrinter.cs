@@ -21,6 +21,12 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
     /// <summary>A print survives a lost connection this long (USB hiccup, reconnect); longer = printer switched off.</summary>
     private static readonly TimeSpan DisconnectGrace = TimeSpan.FromSeconds(60);
 
+    /// <summary>Printing without a position report this long is logged as a warning (no layer changes can be detected).</summary>
+    private static readonly TimeSpan PositionSilence = TimeSpan.FromMinutes(15);
+
+    /// <summary>Lines before the start of a print copied into its print log (the "File opened" line and what came before).</summary>
+    private const int PrintLogContext = 30;
+
     private readonly IOptionsMonitor<PrinterOptions> _options;
     private readonly PrinterEntities _entities;
     private readonly ILogger<PrusaUsbPrinter> _logger;
@@ -28,6 +34,7 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
 
     private readonly object _gate = new();
     private readonly LinkedList<PrinterLogEntry> _log = new();
+    private readonly PrintLogFiles _printLog;   // guarded by _log
     private readonly PrusaStateTracker _tracker = new();
     private long _sequence;
 
@@ -42,11 +49,13 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
     // Cancelled when the link is switched on/off so the loop reacts immediately
     private CancellationTokenSource _wake = new();
 
-    public PrusaUsbPrinter(IOptionsMonitor<PrinterOptions> options, PrinterEntities entities, ILogger<PrusaUsbPrinter> logger)
+    /// <param name="printLogDirectory">Where the communication of each print is saved (see <see cref="PrinterOptions.PrintLogs"/>).</param>
+    public PrusaUsbPrinter(IOptionsMonitor<PrinterOptions> options, PrinterEntities entities, ILogger<PrusaUsbPrinter> logger, string printLogDirectory)
     {
         _options = options;
         _entities = entities;
         _logger = logger;
+        _printLog = new PrintLogFiles(printLogDirectory, logger);
         _info = StoredInfo(options.CurrentValue);
         _applied = (options.CurrentValue.Linked, options.CurrentValue.Query);
         _optionsChange = options.OnChange(o =>
@@ -82,6 +91,8 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
     public override void Dispose()
     {
         _optionsChange?.Dispose();
+        lock (_log)
+            _printLog.Flush(); // a running print continues in a new log after the restart
         base.Dispose();
     }
 
@@ -188,6 +199,10 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
 
                 if (_options.CurrentValue.Query && canQuery)
                     Send(port, "M27");
+
+                CheckPositionSilence();
+                lock (_log)
+                    _printLog.Flush();
             }
         }
         finally
@@ -213,6 +228,8 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
 
             await reader;
             AddLog(PrinterLogDirection.Info, "Disconnected");
+            lock (_log)
+                _printLog.Flush();
             _logger.LogInformation("Printer disconnected");
 
             // Not the end of a print yet: the printer may be back in a few seconds (see DisconnectGrace)
@@ -312,9 +329,11 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
             {
                 case PrinterEventKind.PrintStarted:
                     _logger.LogInformation("Print started: {File}", e.Detail ?? "?");
+                    lock (_log)
+                        _printLog.Start(e.Detail, e.Utc, _log.Skip(Math.Max(0, _log.Count - PrintLogContext)), _options.CurrentValue.PrintLogs);
                     break;
                 case PrinterEventKind.PrintFinished:
-                    _logger.LogInformation("Print finished ({Reason})", e.Detail);
+                    FinishPrintLog(e);
                     break;
                 default:
                     _logger.LogDebug("Layer {Layer} at Z {Z}", e.Layer, e.Z);
@@ -354,6 +373,43 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
         AddLog(PrinterLogDirection.Out, command);
         return true;
     }
+
+    /// <summary>A one-line summary in the journal and the print log (layers and position reports tell whether layer detection worked), then closes the print log.</summary>
+    private void FinishPrintLog(PrinterEvent e)
+    {
+        DateTime? started;
+        int reports;
+        lock (_gate)
+        {
+            started = _tracker.StartedUtc;
+            reports = _tracker.PositionReports;
+        }
+
+        string duration = started is { } s ? FormatDuration(e.Utc - s) : "?";
+        _logger.LogInformation("Print finished ({Reason}) after {Duration}: {Layers} layers detected from {Reports} position reports",
+            e.Detail, duration, e.Layer ?? 0, reports);
+        AddLog(PrinterLogDirection.Info,
+            $"Print finished ({e.Detail}) after {duration}: {e.Layer ?? 0} layers detected from {reports} position reports");
+        lock (_log)
+            _printLog.Finish("Print finished");
+    }
+
+    private void CheckPositionSilence()
+    {
+        bool silent;
+        lock (_gate)
+            silent = _tracker.CheckPositionSilence(DateTime.UtcNow, PositionSilence);
+        if (!silent)
+            return;
+
+        _logger.LogWarning("No position report from the printer for {Minutes} min while printing: layer changes cannot be detected",
+            (int)PositionSilence.TotalMinutes);
+        AddLog(PrinterLogDirection.Info,
+            $"No position report for {(int)PositionSilence.TotalMinutes} min while printing: layer changes cannot be detected");
+    }
+
+    private static string FormatDuration(TimeSpan span)
+        => span.TotalHours >= 1 ? $"{(int)span.TotalHours} h {span.Minutes} min" : $"{Math.Max(0, span.Minutes)} min";
 
     private void RaiseUnderLock(Func<PrusaStateTracker, IReadOnlyList<PrinterEvent>> action)
     {
@@ -523,13 +579,27 @@ public sealed class PrusaUsbPrinter : BackgroundService, IPrinterConnection
             return [.. _log.Where(e => e.Sequence > afterSequence)];
     }
 
+    public IReadOnlyList<PrintLogInfo> GetPrintLogs()
+    {
+        lock (_log)
+            return _printLog.List();
+    }
+
+    public Stream? OpenPrintLog(string name)
+    {
+        lock (_log)
+            return _printLog.Open(name);
+    }
+
     private void AddLog(PrinterLogDirection direction, string text)
     {
         lock (_log)
         {
-            _log.AddLast(new PrinterLogEntry(++_sequence, DateTime.UtcNow, direction, text));
+            var entry = new PrinterLogEntry(++_sequence, DateTime.UtcNow, direction, text);
+            _log.AddLast(entry);
             while (_log.Count > LogCapacity)
                 _log.RemoveFirst();
+            _printLog.Write(entry);
         }
     }
 

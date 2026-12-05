@@ -38,7 +38,16 @@ internal sealed partial class PrusaStateTracker
     private DateTime? _lostWhilePrintingUtc;
     private bool _verifyAfterReconnect;
 
+    private DateTime? _lastPositionUtc;
+    private bool _positionSilenceReported;
+
     public bool Printing { get; private set; }
+
+    /// <summary>Start of the current (or last) print.</summary>
+    public DateTime? StartedUtc { get; private set; }
+
+    /// <summary>Position reports ("X:… Z:…") received during the current (or last) print; layers are detected from them.</summary>
+    public int PositionReports { get; private set; }
 
     public string? File { get; private set; }
 
@@ -183,6 +192,19 @@ internal sealed partial class PrusaStateTracker
         return FinishPrint("printer unlinked", utc);
     }
 
+    /// <summary>
+    /// True once per silence: printing, but no position report for <paramref name="limit"/> (since the last one, or
+    /// since the start) – the printer does not report Z, so no layer changes can be detected. A report re-arms it.
+    /// </summary>
+    public bool CheckPositionSilence(DateTime utc, TimeSpan limit)
+    {
+        if (!Printing || _positionSilenceReported || (_lastPositionUtc ?? StartedUtc) is not { } since || utc - since < limit)
+            return false;
+
+        _positionSilenceReported = true;
+        return true;
+    }
+
     private IReadOnlyList<PrinterEvent> StartPrint(string? file, DateTime utc)
     {
         Printing = true;
@@ -190,6 +212,10 @@ internal sealed partial class PrusaStateTracker
         Progress = 0;
         Layer = null;
         _layerZ = null;
+        StartedUtc = utc;
+        PositionReports = 0;
+        _lastPositionUtc = null;
+        _positionSilenceReported = false;
         return [new PrinterEvent(PrinterEventKind.PrintStarted, utc, Detail: file)];
     }
 
@@ -216,6 +242,10 @@ internal sealed partial class PrusaStateTracker
         Z = z;
         if (!Printing)
             return [];
+
+        PositionReports++;
+        _lastPositionUtc = utc;
+        _positionSilenceReported = false;
 
         if (_layerZ is not { } last)
         {

@@ -239,7 +239,27 @@ public sealed partial class TimelapseService : BackgroundService, ITimelapseServ
         }
 
         var trigger = CurrentTrigger(options);
-        UpdateCaptureHold(options, trigger);
+        if (trigger == TimelapseTrigger.Interval)
+            recording.LayerModeSinceUtc = null;
+        else
+            recording.LayerModeSinceUtc ??= nowUtc;
+
+        bool fallback = trigger == TimelapseTrigger.Layers && LayerFallbackDue(recording, options, nowUtc);
+        if (fallback != recording.InFallback)
+        {
+            recording.InFallback = fallback;
+            if (fallback)
+                _logger.LogInformation("No layer change for {Minutes} min: timelapse {Name} saves a frame every {Interval} s until the next layer",
+                    options.LayerFallbackMinutes, recording.Name, options.IntervalSeconds);
+            else if (trigger == TimelapseTrigger.Layers)
+                _logger.LogInformation("Layer changes again: timelapse {Name} follows the layers", recording.Name);
+        }
+
+        if (fallback)
+            trigger = TimelapseTrigger.LayersFallback;
+
+        // The fallback saves by the timer: no need to keep the camera at the layer capture rate
+        UpdateCaptureHold(options, fallback ? TimelapseTrigger.Interval : trigger);
 
         switch (trigger)
         {
@@ -247,6 +267,7 @@ public sealed partial class TimelapseService : BackgroundService, ITimelapseServ
                 return;
 
             case TimelapseTrigger.LayersAndInterval:
+            case TimelapseTrigger.LayersFallback:
                 if (recording.LastFrameUtc is { } last && nowUtc - last < Interval(options))
                     return;
                 break;
@@ -280,6 +301,8 @@ public sealed partial class TimelapseService : BackgroundService, ITimelapseServ
         if (recording == null || CurrentTrigger(options) == TimelapseTrigger.Interval)
             return;
 
+        recording.LastLayerUtc = layer.Utc; // ends a fallback to the timer (next tick)
+
         if (options.LayerMinInterval && recording.LastFrameUtc is { } last && layer.Utc - last < Interval(options))
         {
             _logger.LogDebug("Layer {Layer}: less than the interval since the last frame, skipped", layer.Layer);
@@ -311,6 +334,19 @@ public sealed partial class TimelapseService : BackgroundService, ITimelapseServ
             return TimelapseTrigger.Interval;
 
         return options.TimerFramesBetweenLayers ? TimelapseTrigger.LayersAndInterval : TimelapseTrigger.Layers;
+    }
+
+    /// <summary>
+    /// Layer mode without a layer change for <see cref="TimelapseOptions.LayerFallbackMinutes"/> since the last one (or
+    /// since layer mode began): the printer does not report layers, so the timer takes over.
+    /// </summary>
+    private static bool LayerFallbackDue(Recording recording, TimelapseOptions options, DateTime nowUtc)
+    {
+        if (!options.LayerFallback || recording.LayerModeSinceUtc is not { } since)
+            return false;
+
+        var reference = recording.LastLayerUtc is { } layer && layer > since ? layer : since;
+        return nowUtc - reference >= TimeSpan.FromMinutes(Math.Max(1, options.LayerFallbackMinutes));
     }
 
     /// <summary>Holds the camera at CaptureFps during a layer-mode recording; released otherwise (also on stop).</summary>
@@ -712,6 +748,9 @@ public sealed partial class TimelapseService : BackgroundService, ITimelapseServ
 
         lock (_gate)
         {
+            if (trigger == TimelapseTrigger.Layers && _current is { InFallback: true })
+                trigger = TimelapseTrigger.LayersFallback;
+
             var current = _current is { } r ? new TimelapseRecording(r.Name, r.StartedUtc, r.Frames, r.Bytes, r.LastFrameUtc) : null;
 
             // Frame size for the storage estimate: this recording's average, else the camera's current frame
@@ -965,6 +1004,15 @@ public sealed partial class TimelapseService : BackgroundService, ITimelapseServ
         public DateTime LastSourceFrameUtc { get; set; }
         public DateTime NextCaptureUtc { get; set; }
         public int? LastLayer { get; set; }
+
+        /// <summary>When frames started to follow the layers (null while the timer decides).</summary>
+        public DateTime? LayerModeSinceUtc { get; set; }
+
+        /// <summary>Time of the last layer change, also one that was skipped by the minimum interval.</summary>
+        public DateTime? LastLayerUtc { get; set; }
+
+        /// <summary>Layer mode, but the timer took over (see <see cref="TimelapseOptions.LayerFallback"/>).</summary>
+        public bool InFallback { get; set; }
     }
 
     private sealed class Pending(string name, string dir, DateTime startedUtc, DateTime stoppedUtc)
